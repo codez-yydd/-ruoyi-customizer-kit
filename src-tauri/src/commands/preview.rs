@@ -28,7 +28,9 @@ pub fn preview_tasks(
     params: CustomizeParams,
 ) -> PreviewResponse {
     // 1. 参数合法性校验
-    if let Some(err) = params.validate() {
+    if let Some(err) = params.validate().or_else(|| crate::core::pipeline::validate_output(
+        std::path::Path::new(&project_info.root_path), std::path::Path::new(&params.output_dir),
+    ).err()) {
         return PreviewResponse {
             success: false,
             message: err,

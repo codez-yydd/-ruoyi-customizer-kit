@@ -37,7 +37,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 /// Gitee 对空 User-Agent 可能直接拒；写清楚客户端身份。
-const USER_AGENT: &str = "RuoYi-Forge/1.1.0 (official-archive-downloader; +https://gitee.com/y_project)";
+const USER_AGENT: &str = concat!("RuoYi-Forge/", env!("CARGO_PKG_VERSION"), " (official-archive-downloader; +https://gitee.com/y_project)");
 
 /// GitHub 国内失败时，仅本次请求走本机临时代理（不改系统 / Git 配置）。
 const GITHUB_FALLBACK_PROXY: &str = "http://127.0.0.1:33210";
@@ -845,7 +845,12 @@ pub async fn download_official_archive(
             );
         };
         // 校验与分派逻辑抽到 pull_official_source，供 CLI pull 复用（此处仅包装进度事件）
-        pull_official_source(&host, &edition, boot_major, tag.as_deref(), &emit)
+        let response = pull_official_source(&host, &edition, boot_major, tag.as_deref(), &emit);
+        if response.success {
+            if !response.zip_path.is_empty() { super::project::register_temp(Path::new(&response.zip_path), false); }
+            if !response.extract_root.is_empty() { super::project::register_temp(Path::new(&response.extract_root), true); }
+        }
+        response
     })
     .await
     .map_err(|e| format!("官方源码拉取任务执行失败：{e}"))

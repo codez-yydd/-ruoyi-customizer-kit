@@ -35,6 +35,9 @@ pub fn generate_report(
     md.push_str("# 若依锻造台 执行报告\n\n");
     md.push_str(&format!("生成时间：{}\n\n", chrono::Local::now().to_rfc3339()));
 
+    let status = crate::core::pipeline::outcome(task_results, checks);
+    md.push_str(&format!("执行状态：{}\n\n", serde_json::to_value(status).unwrap().as_str().unwrap()));
+
     // 项目信息
     md.push_str("## 项目信息\n\n");
     md.push_str(&format!("- 项目路径：{}\n", info.root_path));
@@ -215,10 +218,10 @@ pub fn generate_report(
         md.push_str(&format!("- 新增文件：{}\n", d.added));
         md.push_str(&format!("- 修改文件：{}\n", d.changed));
         md.push_str(&format!("- 删除文件：{}\n", d.deleted));
-        md.push_str(&format!("- 二进制变更（不输出内容 diff）：{}\n", d.binary));
+        md.push_str(&format!("- 二进制变更（含二进制补丁）：{}\n", d.binary));
         md.push_str(
             "- Diff 补丁：`changes.patch`（与本报告同目录；unified diff 格式，\
-             可在项目根执行 `git apply changes.patch` 复用本次变更）\n",
+             已通过 git apply --check。含配置原文和密钥，请勿分享。可在原始项目根执行 `git apply changes.patch` 复用本次变更）\n",
         );
     }
 
@@ -382,7 +385,7 @@ mod tests {
         assert!(md.contains("- 新增文件：3\n"), "{md}");
         assert!(md.contains("- 修改文件：120\n"), "{md}");
         assert!(md.contains("- 删除文件：1\n"), "{md}");
-        assert!(md.contains("- 二进制变更（不输出内容 diff）：2\n"), "{md}");
+        assert!(md.contains("- 二进制变更（含二进制补丁）：2\n"), "{md}");
         assert!(md.contains("changes.patch"), "应指引 patch 相对路径：{md}");
         assert!(md.contains("git apply"), "应说明可 git apply 复用：{md}");
         // 概览小节位于「统计」之后、「校验结果」之前

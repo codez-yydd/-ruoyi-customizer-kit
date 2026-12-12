@@ -766,7 +766,7 @@ fn render_features(md: &mut String, ctx: &DeliveryContext) {
     if p.enable_ai_rules {
         rows.push((
             "AI 协作规范文件".into(),
-            "项目根 `AGENTS.md`、`CLAUDE.md`".into(),
+            crate::core::ai_rules::targets(p).unwrap_or_default().join("、"),
         ));
     }
     let new_mods = crate::core::new_module::normalize_new_module_names(&p.new_modules);
@@ -856,8 +856,7 @@ fn render_security(md: &mut String, ctx: &DeliveryContext) {
 
     // 2. Druid 监控控制台
     // 非 Cloud 且开启配置重构时，statViewServlet 口令由 config_rewrite 随机生成写入
-    // application-dev/prod.yaml；口令是使用者登录控制台需要知道的凭据，应当展示而非脱敏
-    //（与数据库密码 root/123456 的展示方式对齐），这里从产物文件读回实际值。
+    // 仅告知查看路径，不复制随机密码。
     if ctx.cloud {
         rows.push([
             "Druid 监控控制台".into(),
@@ -867,14 +866,12 @@ fn render_security(md: &mut String, ctx: &DeliveryContext) {
         ]);
     } else if p.enable_config_rewrite {
         match read_druid_console_credentials(ctx.root, &ctx.admin_module) {
-            Some((user, pwd)) => {
+            Some(_) => {
                 rows.push([
                     "Druid 监控控制台".into(),
                     STATE_GENERATED.into(),
                     cfg.clone(),
-                    format!(
-                        "当前为 `{user}` / `{pwd}`（`statViewServlet.login-username/login-password`，本次随机生成），请妥善保管，上线前可修改或关闭"
-                    ),
+                    "本次随机生成，见 application-dev.yaml 中的 statViewServlet.login-username/login-password，上线前请修改或关闭".into(),
                 ]);
             }
             None => {
@@ -1130,7 +1127,7 @@ fn render_security(md: &mut String, ctx: &DeliveryContext) {
 
     md.push_str("### 交付前必做\n\n");
     md.push_str("- 标注 ⚠️ 的默认凭据，上线前必须全部修改。\n");
-    md.push_str("- 随机生成的 JWT / AES 密钥不在本文档回显，请到上表所列文件中查看并按公司规范保管（Druid 控制台口令为方便使用已直接列在上表）。\n");
+    md.push_str("- 随机生成的 JWT / AES 密钥不在本文档回显，请到上表所列文件中查看并按公司规范保管（Druid 控制台口令同样不回显）。\n");
     if ctx.cloud {
         md.push_str("- 证书目录 `cert/`、含密钥的配置文件（Nacos 配置条目导出文件）一律不要提交 git。\n");
     } else {
@@ -1167,7 +1164,7 @@ fn render_more(md: &mut String, ctx: &DeliveryContext) {
 
 /// 读取配置重构产物（application-dev.yaml，回退 application-prod.yaml）中
 /// `spring.datasource.druid.statViewServlet` 块的 login-username / login-password。
-/// Druid 控制台口令由 config_rewrite 每次执行随机生成，交付文档需读回实际值展示给使用者。
+/// Druid 控制台口令由 config_rewrite 每次执行随机生成，交付文档仅检查是否存在。
 fn read_druid_console_credentials(root: &Path, admin_module: &str) -> Option<(String, String)> {
     for name in ["application-dev.yaml", "application-prod.yaml"] {
         let path = root.join(admin_module).join("src/main/resources").join(name);
@@ -1469,7 +1466,7 @@ mod tests {
 
     /// 配置重构产物中的随机 Druid 口令应读回并展示（使用者需要知道凭据）
     #[test]
-    fn security_echoes_generated_druid_console_password() {
+    fn security_masks_generated_druid_console_password() {
         let dir = vue_root();
         // 模拟 config_rewrite 产物：application-dev.yaml 含随机 druid 口令
         let res = dir.path().join("demo-admin/src/main/resources");
@@ -1484,8 +1481,8 @@ mod tests {
         let md = gen(dir.path(), "ruoyi-vue", &params);
 
         assert!(
-            md.contains("`admin` / `Xk3mZp9.qA2w`"),
-            "随机生成的 Druid 口令应展示在安全清单：{md}"
+            !md.contains("Xk3mZp9.qA2w"),
+            "随机生成的 Druid 口令不得展示在安全清单：{md}"
         );
         assert!(md.contains("本次随机生成"), "{md}");
         assert!(md.contains("statViewServlet.login-username/login-password"), "{md}");

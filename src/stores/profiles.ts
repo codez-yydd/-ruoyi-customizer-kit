@@ -3,11 +3,12 @@
 // - 每次执行成功后调用 addHistory
 // - 配置相同不新增，只把已有记录移到最前并刷新最近使用时间
 // - 加载时按配置指纹去重（保留列表中先出现的，即最近那条），条数变化则写回
-// - 原样保存全部字段（含密码与密钥），指纹基于完整 params，避免只改密码时无法更新
+// - 历史记录和去重指纹都排除凭据
 // - 最多保留 20 条，超出自动淘汰最早的
 
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { withoutSecrets } from './privacy'
 import type { CustomizeParams } from '@/types'
 
 const STORAGE_KEY = 'ruoyi-forge-profiles'
@@ -18,13 +19,13 @@ export interface ProfileEntry {
   /** 显示名（用 new_module_prefix + 时间） */
   name: string
   savedAt: string
-  /** 改造参数（原样保存全部字段） */
+  /** 改造参数（已清除凭据） */
   params: CustomizeParams
 }
 
 /**
  * 配置指纹：按顶层 key 排序再 JSON.stringify。
- * 基于完整 params（含密码与密钥）。数组（如 remove_modules）保持原顺序，顺序不同视为不同配置。
+ * 基于脱敏参数。数组（如 remove_modules）保持原顺序，顺序不同视为不同配置。
  */
 function fingerprint(params: CustomizeParams): string {
   const ordered: Record<string, unknown> = {}
@@ -54,10 +55,8 @@ function loadFromStorage(): ProfileEntry[] {
     if (!raw) return []
     const arr = JSON.parse(raw) as ProfileEntry[]
     if (!Array.isArray(arr)) return []
-    const deduped = dedupeByFingerprint(arr)
-    if (deduped.length !== arr.length) {
-      saveToStorage(deduped)
-    }
+    const deduped = dedupeByFingerprint(arr.map(entry => ({ ...entry, params: withoutSecrets(entry.params) })))
+    if (JSON.stringify(deduped) !== raw) saveToStorage(deduped)
     return deduped
   } catch {
     return []
@@ -81,7 +80,7 @@ export const useProfilesStore = defineStore('profiles', () => {
     const now = new Date()
     const name = `${params.new_module_prefix || '未命名'} · ${now.toLocaleString('zh-CN')}`
     const savedAt = now.toISOString()
-    const copy = { ...params }
+    const copy = withoutSecrets(params)
     const fp = fingerprint(copy)
     const existingIndex = profiles.value.findIndex((p) => fingerprint(p.params) === fp)
 

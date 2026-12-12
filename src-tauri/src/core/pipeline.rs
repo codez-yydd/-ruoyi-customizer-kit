@@ -46,9 +46,59 @@ impl LogEvent {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Outcome { Success, Warning, ValidationFailed, Failed }
+
+pub fn outcome(tasks: &[TaskResult], checks: &[CheckItem]) -> Outcome {
+    use validator::CheckResult;
+    if tasks.iter().any(|t| t.status == crate::core::task::TaskStatus::Failed) {
+        Outcome::Failed
+    } else if checks.iter().any(|c| matches!(c.result, CheckResult::Fail)) {
+        Outcome::ValidationFailed
+    } else if checks.iter().any(|c| matches!(c.result, CheckResult::Warn)) {
+        Outcome::Warning
+    } else {
+        Outcome::Success
+    }
+}
+
+// 对尚未创建的输出路径，从最近的已存在父目录解析实际位置，覆盖目录链接。
+pub fn validate_output(source: &Path, output: &Path) -> Result<(), String> {
+    if output.as_os_str().is_empty() || !source.is_dir() { return Ok(()); }
+    let src = source.canonicalize().map_err(|e| format!("无法解析源目录：{e}"))?;
+    let absolute = std::path::absolute(output).map_err(|e| format!("无法解析输出目录：{e}"))?;
+    let ancestor = absolute.ancestors().find(|p| p.exists())
+        .ok_or("无法定位输出目录的父目录")?;
+    let suffix = absolute.strip_prefix(ancestor).unwrap();
+    if suffix.components().any(|c| c == std::path::Component::ParentDir) {
+        return Err("输出目录含无法解析的上级路径，请使用绝对路径".into());
+    }
+    let dest = ancestor.canonicalize().map_err(|e| format!("无法解析输出目录：{e}"))?.join(suffix);
+    #[cfg(windows)]
+    let (src, dest) = (PathBuf::from(src.to_string_lossy().to_lowercase()), PathBuf::from(dest.to_string_lossy().to_lowercase()));
+    if dest.starts_with(&src) || src.starts_with(&dest) {
+        return Err("源目录和输出目录不能相同或互相包含，请选择独立的输出目录".into());
+    }
+    Ok(())
+}
+
+fn ignore_reports(root: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    let path = root.join(".gitignore");
+    let contents = if path.exists() { std::fs::read_to_string(&path)? } else { String::new() };
+    if !contents.lines().any(|l| matches!(l.trim(), ".ry-forge-report/" | "/.ry-forge-report/")) {
+        let mut file = std::fs::OpenOptions::new().append(true).create(true).open(path)?;
+        if !contents.is_empty() && !contents.ends_with('\n') { writeln!(file)?; }
+        writeln!(file, "/.ry-forge-report/")?;
+    }
+    Ok(())
+}
+
 /// 执行改造的最终响应
 #[derive(Debug, Clone, Serialize)]
 pub struct ExecuteResponse {
+    pub status: Outcome,
     pub success: bool,
     pub message: String,
     pub task_results: Vec<TaskResult>,
@@ -122,6 +172,7 @@ pub fn run_transform(
     // 1. 参数校验
     if let Some(err) = params.validate() {
         return Ok(ExecuteResponse {
+            status: Outcome::Failed,
             success: false,
             message: err,
             task_results: vec![],
@@ -137,6 +188,7 @@ pub fn run_transform(
     let output_dir = PathBuf::from(&params.output_dir);
     if params.output_dir.is_empty() {
         return Ok(ExecuteResponse {
+            status: Outcome::Failed,
             success: false,
             message: "输出目录不能为空".into(),
             task_results: vec![],
@@ -149,6 +201,7 @@ pub fn run_transform(
         });
     }
 
+    validate_output(&opts.source_path, &output_dir)?;
     // 1b. 进程内在途互斥（A1）：参数校验为纯函数无副作用，先校验再抢占执行槽，
     // 避免无效请求占锁；抢占失败立即报错，不阻塞等待
     let _transform_guard = try_acquire_transform_slot()
@@ -192,6 +245,7 @@ pub fn run_transform(
     if let Some(err) = crate::core::new_module::validate_against_project(&info, params) {
         log(&LogEvent::error(err.clone()));
         return Ok(ExecuteResponse {
+            status: Outcome::Failed,
             success: false,
             message: err,
             task_results: vec![],
@@ -264,85 +318,52 @@ pub fn run_transform(
     };
 
     // 9. 校验
-    let checks = validator::validate(&root, params, &template);
-
-    // 10. 报告目录：report.md 与 changes.patch 共用同一时间戳目录（先建目录，
-    // 再依次生成两类产物，避免落在两个时间戳目录）；创建失败仅 log error，不中断
-    let report_dir = match report::create_report_dir(&root) {
-        Ok(d) => d,
-        Err(e) => {
-            log(&LogEvent::error(format!("创建报告目录失败：{e}")));
-            PathBuf::new()
-        }
+    let mut checks = validator::validate(&root, params, &template);
+    let mut warn = |item: &str, message: String| {
+        log(&LogEvent::warn(&message));
+        checks.push(CheckItem { item: item.into(), result: validator::CheckResult::Warn, message });
     };
-
-    // 11. 文件级改造 Diff（校验之后、报告之前）：基准（改造前原始版本）vs 输出
-    // （改造后）。directory 来源以 source_path 为基准；zip 来源重新解压原始压缩包。
-    // 失败容忍：仅 log warn + 空 path，不影响改造结果（与交付文档同模式）
-    let (diff_summary, diff_path) = if report_dir.as_os_str().is_empty() {
-        (None, PathBuf::new())
-    } else {
-        match diff::run_transform_diff(
-            &opts.source_type,
-            &opts.source_path,
-            &root,
-            &report_dir,
-            &|msg: &str| log(&LogEvent::info(msg.to_string())),
-        ) {
-            Ok((summary, patch_path)) => (Some(summary), patch_path),
-            Err(e) => {
-                log(&LogEvent::warn(format!("生成改造 Diff 失败：{e}")));
-                (None, PathBuf::new())
+    let mut report_path = PathBuf::new();
+    let mut diff_path = PathBuf::new();
+    if params.enable_report {
+        match ignore_reports(&root).and_then(|_| report::create_report_dir(&root).map_err(std::io::Error::other)) {
+            Err(e) => warn("执行报告", format!("无法排除或创建报告目录：{e}")),
+            Ok(dir) => {
+                let mut summary = None;
+                if params.enable_patch {
+                    match diff::run_transform_diff(&opts.source_type, &opts.source_path, &root, &dir,
+                        &|msg| log(&LogEvent::info(msg))) {
+                        Ok((stats, path)) => { summary = Some(stats); diff_path = path; }
+                        Err(e) => warn("文件补丁", format!("未生成 changes.patch：{e}")),
+                    }
+                }
+                let delivery = (!delivery_doc_path.as_os_str().is_empty()).then_some(delivery_doc_path.as_path());
+                match report::generate_report(&dir, &info, params, &task_results, &checks, delivery, summary.as_ref()) {
+                    Ok(path) => report_path = path,
+                    Err(e) => {
+                        log(&LogEvent::warn(&e));
+                        checks.push(CheckItem { item: "执行报告".into(), result: validator::CheckResult::Warn, message: e });
+                    }
+                }
             }
         }
-    };
-
-    // 12. 报告（含文件变更概览小节，引用 diff 统计）
-    let delivery_ref = if delivery_doc_path.as_os_str().is_empty() {
-        None
-    } else {
-        Some(delivery_doc_path.as_path())
-    };
-    let report_path = if report_dir.as_os_str().is_empty() {
-        PathBuf::new()
-    } else {
-        match report::generate_report(
-            &report_dir,
-            &info,
-            params,
-            &task_results,
-            &checks,
-            delivery_ref,
-            diff_summary.as_ref(),
-        ) {
-            Ok(p) => p,
-            Err(e) => {
-                log(&LogEvent::error(format!("生成报告失败：{e}")));
-                PathBuf::new()
-            }
-        }
-    };
-
-    let failed_count = task_results
-        .iter()
-        .filter(|r| matches!(r.status, crate::core::task::TaskStatus::Failed))
-        .count();
-    let success = failed_count == 0;
-    let message = if success {
-        format!("改造完成，输出目录：{}", root.display())
-    } else {
-        format!("改造完成但有 {} 个任务失败，详见报告", failed_count)
+    }
+    let failed_count = task_results.iter().filter(|r| r.status == crate::core::task::TaskStatus::Failed).count();
+    let status = outcome(&task_results, &checks);
+    let success = matches!(status, Outcome::Success | Outcome::Warning);
+    let message = match status {
+        Outcome::Success => format!("改造完成，输出目录：{}", root.display()),
+        Outcome::Warning => format!("改造完成，存在警告，请查看校验项。输出目录：{}", root.display()),
+        Outcome::ValidationFailed => "改造后校验失败，请查看失败项并处理".into(),
+        Outcome::Failed => format!("改造失败，{failed_count} 个任务未完成"),
     };
     log(&LogEvent {
-        level: if success {
-            "SUCCESS".into()
-        } else {
-            "WARN".into()
-        },
+        level: match status { Outcome::Success => "SUCCESS", Outcome::Warning => "WARN", _ => "ERROR" }.into(),
         message: message.clone(),
     });
 
     Ok(ExecuteResponse {
+        status,
         success,
         message,
         task_results,

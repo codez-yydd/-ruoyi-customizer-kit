@@ -130,7 +130,7 @@ export function useProjectFlow() {
     if (store.extractRoot) {
       await cleanupExtractRoot(store.extractRoot)
     }
-    if (store.zipPath) {
+    if (store.downloadedZip && store.zipPath) {
       await cleanupTempZipFile(store.zipPath)
     }
 
@@ -211,7 +211,7 @@ export function useProjectFlow() {
       if (store.extractRoot) {
         await cleanupExtractRoot(store.extractRoot)
       }
-      if (store.zipPath) {
+      if (store.downloadedZip && store.zipPath) {
         await cleanupTempZipFile(store.zipPath)
       }
 
@@ -241,8 +241,12 @@ export function useProjectFlow() {
 
       opts.onStage?.('extract')
       store.log('正在解压到临时目录（仅供识别）...', 'INFO')
-      const resp = await api.extractZipProject(dl.zip_path)
+      const resp = await api.extractZipProject(dl.zip_path).catch(async (e) => {
+        await cleanupTempZipFile(dl.zip_path)
+        throw e
+      })
       if (!resp.success || !resp.root_path) {
+        await cleanupTempZipFile(dl.zip_path)
         store.log(`解压失败：${resp.message}`, 'ERROR')
         return { proceeded: false, message: resp.message }
       }
@@ -252,6 +256,7 @@ export function useProjectFlow() {
       store.setRootPath(resp.root_path)
       store.setSourceType('zip')
       store.setZipPath(dl.zip_path)
+      store.downloadedZip = true
       store.setExtractRoot(resp.extract_root)
       store.setSourceVersionInfo(versionInfo)
 
@@ -285,7 +290,7 @@ export function useProjectFlow() {
 
   /**
    * 清理官方拉取遗留的临时 zip 文件（静默失败，不阻断流程）。
-   * 后端仅允许删除系统临时目录内的文件，用户自选的本地 zip 会被安全跳过。
+   * 后端仅清理本进程登记的资源，用户自选的本地 zip 会被安全跳过。
    */
   async function cleanupTempZipFile(zipPath: string) {
     if (!zipPath) return

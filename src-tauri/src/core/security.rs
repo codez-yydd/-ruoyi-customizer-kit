@@ -103,13 +103,10 @@ pub fn apply_security_hardening(
     if params.enable_jwt {
         let secret = if params.jwt_secret.is_empty() {
             let s = generate_jwt_secret();
-            summary.push(format!("JWT secret 已随机生成（{s}），请妥善保管"));
+            summary.push("JWT secret 已随机生成，请查看项目配置".into());
             s
         } else {
-            summary.push(format!(
-                "JWT secret 已设置为「{}」",
-                params.jwt_secret
-            ));
+            summary.push("JWT secret 已设置".into());
             params.jwt_secret.clone()
         };
         if crate::core::detector::is_cloud_layout(root) {

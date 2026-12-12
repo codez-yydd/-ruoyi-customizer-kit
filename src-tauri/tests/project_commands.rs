@@ -48,6 +48,11 @@ fn extract_zip_to_temp_dir_and_locate_root() {
     // extract_root 存在且是目录
     assert!(extract_root.is_dir(), "解压根目录应存在");
 
+    // 手动选择的 ZIP 即使位于系统临时目录也不得删除。
+    ruoyi_forge_lib::commands::project::cleanup_temp_file(zip_path.to_string_lossy().into_owned());
+    assert!(zip_path.is_file());
+    assert!(!cleanup_extract_dir(tmp.path().to_string_lossy().into_owned()).success);
+    assert!(zip_path.is_file());
     // 清理：删除临时目录
     let cleanup = cleanup_extract_dir(resp.extract_root.clone());
     assert!(cleanup.success, "清理应成功：{}", cleanup.message);

@@ -278,6 +278,7 @@ pub fn extract_zip_project(zip_path: String) -> ExtractResponse {
         };
     }
     // 定位真正的项目根
+    register_temp(&dest, true);
     let root = crate::utils::archive::find_project_root(&dest);
     ExtractResponse {
         success: true,
@@ -287,72 +288,44 @@ pub fn extract_zip_project(zip_path: String) -> ExtractResponse {
     }
 }
 
-/// 清理识别用的临时解压目录。
-///
-/// 安全校验：仅允许删除系统临时目录（`std::env::temp_dir()`）下的路径，
-/// 防止前端误传任意路径导致误删用户数据。
-// async 标记：递归删除整个解压项目属重 IO，避免阻塞主线程
-#[tauri::command(async)]
-pub fn cleanup_extract_dir(path: String) -> CleanupResponse {
-    let target = PathBuf::from(&path);
-    if target.as_os_str().is_empty() || !target.is_dir() {
-        // 目录不存在视为已清理，不报错
-        return CleanupResponse {
-            success: true,
-            message: "目录不存在，无需清理".into(),
-        };
-    }
-    let temp_root = std::env::temp_dir();
-    if !target.starts_with(&temp_root) {
-        return CleanupResponse {
-            success: false,
-            message: format!("拒绝清理临时目录之外的路径：{path}"),
-        };
-    }
-    match std::fs::remove_dir_all(&target) {
-        Ok(()) => CleanupResponse {
-            success: true,
-            message: format!("已清理临时目录：{path}"),
-        },
-        Err(e) => CleanupResponse {
-            success: false,
-            message: format!("清理临时目录失败：{e}"),
-        },
+// 仅登记本进程实际创建的资源。重启后宁可保留过期资源，也不凭路径猜测所有权。
+static OWNED_TEMP: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, bool>>> =
+    std::sync::LazyLock::new(Default::default);
+
+pub(super) fn register_temp(path: &Path, directory: bool) {
+    if path.parent() == Some(std::env::temp_dir().as_path()) {
+        OWNED_TEMP.lock().unwrap_or_else(|p| p.into_inner()).insert(path.to_owned(), directory);
     }
 }
 
-/// 清理临时文件（官方拉取下载的 zip 等，执行成功/失败后由前端调用）。
-///
-/// 安全校验沿用 cleanup_extract_dir 的「系统临时目录白名单」模式（严禁任意路径删除）：
-/// 仅允许删除系统临时目录下的文件；用户自选的本地压缩包不在临时目录内，
-/// 直接跳过（返回成功并说明），绝不删除用户文件。
+fn cleanup_owned(path: String, directory: bool) -> CleanupResponse {
+    let target = PathBuf::from(&path);
+    let mut owned = OWNED_TEMP.lock().unwrap_or_else(|p| p.into_inner());
+    if !target.exists() {
+        owned.remove(&target);
+        return CleanupResponse { success: true, message: "资源不存在，无需清理".into() };
+    }
+    if owned.get(&target) != Some(&directory) || target.is_symlink() {
+        return CleanupResponse { success: !directory, message: "跳过未登记或类型不符的资源".into() };
+    }
+    let result = if directory { std::fs::remove_dir_all(&target) } else { std::fs::remove_file(&target) };
+    match result {
+        Ok(()) => {
+            owned.remove(&target);
+            CleanupResponse { success: true, message: format!("已清理：{path}") }
+        }
+        Err(e) => CleanupResponse { success: false, message: format!("清理失败：{e}") },
+    }
+}
+
+#[tauri::command(async)]
+pub fn cleanup_extract_dir(path: String) -> CleanupResponse {
+    cleanup_owned(path, true)
+}
+
 #[tauri::command(async)]
 pub fn cleanup_temp_file(path: String) -> CleanupResponse {
-    let target = PathBuf::from(&path);
-    if target.as_os_str().is_empty() || !target.is_file() {
-        // 文件不存在视为已清理，不报错
-        return CleanupResponse {
-            success: true,
-            message: "文件不存在，无需清理".into(),
-        };
-    }
-    let temp_root = std::env::temp_dir();
-    if !target.starts_with(&temp_root) {
-        return CleanupResponse {
-            success: true,
-            message: format!("文件不在系统临时目录，跳过清理：{path}"),
-        };
-    }
-    match std::fs::remove_file(&target) {
-        Ok(()) => CleanupResponse {
-            success: true,
-            message: format!("已清理临时文件：{path}"),
-        },
-        Err(e) => CleanupResponse {
-            success: false,
-            message: format!("清理临时文件失败：{e}"),
-        },
-    }
+    cleanup_owned(path, false)
 }
 
 /// 增强件体检命令：对项目目录做「识别 + 各增强件锚点存在性检查」。
@@ -437,7 +410,7 @@ mod tests {
         std::fs::write(&bad_zip, b"this is definitely not a zip archive").unwrap();
         let dest = src.path().join("ruoyi-forge-extract-test-dest");
 
-        let err = extract_zip_cleaning(&bad_zip, &dest).expect_err("损坏 zip 应解压失败");
+        let _err = extract_zip_cleaning(&bad_zip, &dest).expect_err("损坏 zip 应解压失败");
         assert!(!dest.exists(), "解压失败后目标目录应被清理而非残留");
 
         // 命令层行为：失败响应不返回临时目录路径

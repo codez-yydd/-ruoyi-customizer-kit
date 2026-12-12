@@ -15,6 +15,7 @@ import 'element-plus/es/components/message/style/css'
 import 'element-plus/es/components/message-box/style/css'
 import type { CollapseModelValue } from 'element-plus'
 import { useProjectStore } from '@/stores/project'
+import { withoutSecrets } from '@/stores/privacy'
 import { useProfilesStore } from '@/stores/profiles'
 import type { ProfileEntry } from '@/stores/profiles'
 import { Setting, MagicStick, ArrowDown, Link } from '@element-plus/icons-vue'
@@ -116,6 +117,7 @@ const defaults = (): CustomizeParams => ({
   enable_long_id_json_string: true,
   enable_snowflake_id: false,
   enable_report: true,
+  enable_patch: false,
   enable_delivery_doc: true,
   enable_compile_check: false,
   enable_frontend_build_check: false,
@@ -167,6 +169,9 @@ const defaults = (): CustomizeParams => ({
   enable_frontend_split: false,
   // AI 规范
   enable_ai_rules: true,
+  ai_tools: ['codex', 'claude'],
+  ai_docs: false,
+  ai_agents: false,
   // 子智能体注入
   enable_sub_agents: false,
   sub_agents_description: '',
@@ -235,7 +240,7 @@ const defaults = (): CustomizeParams => ({
   source_version_info: store.sourceVersionInfo ?? null
 })
 
-const form = reactive<CustomizeParams>(storedParams.value ? { ...storedParams.value } : defaults())
+const form = reactive<CustomizeParams>({ ...defaults(), ...storedParams.value, ai_tools: [...(storedParams.value?.ai_tools ?? ['codex', 'claude'])] })
 // 历史配置可能缺 ui_template 或值已失效，统一纠正，避免开关旁显示「未知」
 form.ui_template = normalizeUiTemplateKey(form.ui_template)
 if (!form.db_type) form.db_type = 'mysql'
@@ -532,6 +537,27 @@ watch(
   }
 )
 
+const aiTools = [
+  { id: 'codex', label: 'Codex', file: 'AGENTS.md' },
+  { id: 'claude', label: 'Claude Code', file: 'CLAUDE.md' },
+  { id: 'kimi', label: 'Kimi Code', file: '.kimi-code/AGENTS.md' },
+  { id: 'zcode', label: 'ZCode', file: 'AGENTS.md' },
+  { id: 'cursor', label: 'Cursor', file: '.cursor/rules/ruoyi-forge.mdc' },
+  { id: 'copilot', label: 'GitHub Copilot', file: '.github/copilot-instructions.md' }
+]
+const supportsAgents = computed(() => form.ai_tools.some(id => ['codex', 'claude', 'kimi', 'zcode'].includes(id)))
+function setupAi() {
+  form.ai_agents = supportsAgents.value
+  form.ai_docs = true
+  onSwitchChange()
+  ElMessage.success('已配置所选工具，下一步可预览文件清单')
+}
+watch(() => form.ai_tools, tools => {
+  if (!tools?.length) form.ai_tools = ['codex', 'claude']
+  if (!supportsAgents.value) form.ai_agents = false
+}, { immediate: true, deep: true })
+watch(() => form.enable_report, on => { if (!on) form.enable_patch = false })
+
 // ===== 子智能体注入：按 agents/ 扫描生成可预览、可编辑的说明 =====
 const subAgentsLoading = ref(false)
 /** 重新扫描 agents/ 生成默认说明，覆盖当前预览内容 */
@@ -739,23 +765,24 @@ const demoEnabledSel = computed<string>({
 })
 
 /** 导出当前配置到 JSON 文件 */
-async function exportConfig() {
-  // 后端按表单原样序列化，密码/密钥等敏感字段为明文，导出前先确认
-  try {
-    await ElMessageBox.confirm(
-      '导出的配置文件包含明文密码与密钥，请妥善保管，避免提交到公开仓库。',
-      '导出配置',
-      { type: 'warning', confirmButtonText: '继续导出', cancelButtonText: '取消' }
-    )
-  } catch {
-    return
+async function exportConfig(full = false) {
+  if (full) {
+    try {
+      await ElMessageBox.confirm(
+        '导出的配置文件包含明文密码与密钥，请妥善保管，避免提交到公开仓库。',
+        '导出配置',
+        { type: 'warning', confirmButtonText: '继续导出', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
   }
   const path = await pickSaveJsonFile(
     `${form.new_module_prefix || 'ruoyi-forge'}-config.json`
   )
   if (!path) return
   try {
-    const res = await saveConfigJson(path, { ...form })
+    const res = await saveConfigJson(path, full ? { ...form } : withoutSecrets(form))
     if (res.success) {
       ElMessage.success(res.message)
     } else {
@@ -775,7 +802,7 @@ async function importConfig() {
     if (res.success && res.params) {
       // 导入的参数覆盖到表单（保留当前识别出的 original_*，避免被旧配置覆盖）
       const imported = res.params
-      Object.assign(form, imported)
+      Object.assign(form, defaults(), imported)
       // 重新从识别结果回填 original 值，确保和当前项目一致
       if (projectInfo.value) {
         form.original_package = projectInfo.value.original_package || form.original_package
@@ -802,7 +829,7 @@ function applyHistory(entry: ProfileEntry) {
     type: 'warning'
   })
     .then(() => {
-      Object.assign(form, entry.params)
+      Object.assign(form, defaults(), entry.params, { ai_tools: [...(entry.params.ai_tools ?? [])], enable_patch: false })
       if (projectInfo.value) {
         form.original_package = projectInfo.value.original_package || form.original_package
         form.original_module_prefix = projectInfo.value.original_module_prefix || form.original_module_prefix
@@ -814,7 +841,7 @@ function applyHistory(entry: ProfileEntry) {
       markCustomized()
       userModified.value = true
       historyDialogVisible.value = false
-      ElMessage.success('已应用历史配置')
+      ElMessage.success('已应用历史配置，请重新填写密码和密钥')
     })
     .catch(() => {})
 }
@@ -918,13 +945,14 @@ function generateAesSecret(): string {
       </div>
       <div>
         <h2 class="page-header__title">参数配置</h2>
-        <div class="page-header__subtitle">配置改造参数与输出目录</div>
+        <div class="page-header__subtitle">密码和密钥仅保留在当前会话，刷新或恢复历史后请重新填写。</div>
       </div>
     </div>
 
     <div class="toolbar">
       <el-button size="small" @click="importConfig">导入配置</el-button>
-      <el-button size="small" @click="exportConfig">导出配置</el-button>
+      <el-button size="small" @click="exportConfig()">脱敏导出</el-button>
+      <el-button size="small" @click="exportConfig(true)">完整导出</el-button>
       <el-button size="small" @click="historyDialogVisible = true">历史记录</el-button>
       <!-- 预设方案下拉 -->
       <el-dropdown trigger="click" @command="handlePresetCommand" placement="bottom-start">
@@ -1098,6 +1126,13 @@ function generateAesSecret(): string {
                   <el-switch v-model="form.enable_report" @change="onSwitchChange" />
                 </div>
                 <div class="switch-item__hint muted">改造后输出 Markdown 报告</div>
+              </div>
+              <div class="switch-item">
+                <div class="switch-item__head">
+                  <span class="switch-item__label">导出完整补丁</span>
+                  <el-switch v-model="form.enable_patch" :disabled="!form.enable_report" @change="onSwitchChange" />
+                </div>
+                <div class="switch-item__hint muted">需开启报告并安装 Git。补丁含配置原文和密钥，请勿分享。</div>
               </div>
               <div class="switch-item">
                 <div class="switch-item__head">
@@ -1329,12 +1364,12 @@ function generateAesSecret(): string {
               </div>
               <div class="detail-tip muted">
                 <template v-if="form.enable_security && form.enable_sql_customize">
-                  安全加固：自动关闭注册与 demo 模式，新密码明文回显到执行报告；SQL 定制：自动匹配 ry_*.sql
+                  安全加固：自动关闭注册与 demo 模式，报告不显示新密码；SQL 定制：自动匹配 ry_*.sql
                   脚本替换库名（ry-vue/ry-cloud）与 admin 密码哈希。Cloud 写入 Nacos 数据源；分离版写入
                   application-dev/prod.yaml。需重导 ry_config*.sql / 重导业务库后才作用于已导入环境。
                 </template>
                 <template v-else-if="form.enable_security">
-                  自动关闭注册与 demo 模式；执行后新密码会明文回显到执行报告，便于查看。
+                  自动关闭注册与 demo 模式；报告不显示新密码。
                 </template>
                 <template v-else>
                   自动匹配 ry_*.sql 脚本，替换库名（ry-vue/ry-cloud）与 admin 密码哈希。Cloud 写入 Nacos
@@ -1465,7 +1500,7 @@ function generateAesSecret(): string {
                   <span class="switch-item__label">AI 规范文件</span>
                   <el-switch v-model="form.enable_ai_rules" @change="onSwitchChange" />
                 </div>
-                <div class="switch-item__hint muted">生成 AGENTS.md + CLAUDE.md 编码规范</div>
+                <div class="switch-item__hint muted">按实际技术栈创建项目规则和协作文档</div>
               </div>
               <div class="switch-item">
                 <div class="switch-item__head">
@@ -1473,13 +1508,36 @@ function generateAesSecret(): string {
                   <el-switch v-model="form.enable_sub_agents" @change="onSwitchChange" />
                 </div>
                 <div class="switch-item__hint muted">
-                  按 <code>agents/</code> 扫描结果生成协作说明并写入 AGENTS.md（可预览修改）
+                  向 AGENTS.md 追加可编辑的通用调度说明，独立于子代理安装
                 </div>
+              </div>
+            </div>
+            <div v-if="form.enable_ai_rules" class="detail-panel">
+              <div class="detail-panel__bar">
+                <strong>AI 开发环境</strong>
+                <el-button size="small" type="primary" plain @click="setupAi">
+                  <el-icon><MagicStick /></el-icon>一键初始化
+                </el-button>
+              </div>
+              <el-checkbox-group v-model="form.ai_tools" :min="1" @change="onSwitchChange">
+                <el-checkbox v-for="tool in aiTools" :key="tool.id" :value="tool.id">{{ tool.label }}</el-checkbox>
+              </el-checkbox-group>
+              <div class="detail-tip muted">
+                将在输出项目中创建 {{ aiTools.filter(t => form.ai_tools.includes(t.id)).map(t => t.file).join('、') }}，保留已有同名文件。
+              </div>
+              <el-checkbox v-model="form.ai_agents" :disabled="!supportsAgents" @change="onSwitchChange">
+                安装所选工具的项目级子代理
+              </el-checkbox>
+              <el-checkbox v-model="form.ai_docs" @change="onSwitchChange">
+                生成架构、开发、数据库和 API 文档
+              </el-checkbox>
+              <div class="detail-tip muted">
+                一键初始化会为所选工具启用全部可用选项，在执行改造时写入。Cursor 和 Copilot 仅生成规则，子代理沿用仓库的模型配置。
               </div>
             </div>
             <div v-if="form.enable_sub_agents" class="detail-panel">
               <div class="detail-panel__bar">
-                <span class="muted">说明预览（由 <code>agents/*.md</code> 的 name/description 生成，可直接修改，注入到 AGENTS.md）</span>
+                <span class="muted">说明预览（由 <code>agents/ 下的 Markdown 和 TOML</code> 的 name/description 生成，可直接修改，注入到 AGENTS.md）</span>
                 <el-button size="small" :loading="subAgentsLoading" @click="regenerateSubAgents">
                   <el-icon><MagicStick /></el-icon>
                   重新扫描生成
@@ -1887,6 +1945,7 @@ function generateAesSecret(): string {
 
       <!-- 历史记录对话框 -->
       <el-dialog v-model="historyDialogVisible" title="改造历史记录" width="560px">
+        <p class="muted">历史记录已清除密码和密钥，应用后请重新填写。</p>
         <div v-if="profilesStore.profiles.length === 0" class="muted">暂无历史记录（执行成功且配置有变化时才会新增一条）</div>
         <el-table v-else :data="profilesStore.profiles" size="small" max-height="360">
           <el-table-column prop="name" label="配置" min-width="220" />

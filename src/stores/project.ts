@@ -1,6 +1,7 @@
 // 项目状态管理：跨页面共享当前选中的项目、识别结果、改造参数、预览/执行结果、日志
 
 import { defineStore } from 'pinia'
+import { hasSecrets, withoutSecrets } from './privacy'
 import { computed, ref, watch } from 'vue'
 import type {
   CustomizeParams,
@@ -33,10 +34,23 @@ interface ProjectPersistedState {
   executeResult: ExecuteResponse | null
   sourceType: 'directory' | 'zip'
   zipPath: string
+  downloadedZip: boolean
   extractRoot: string
   outputDir: string
   /** 官方拉取记录的源码版本信息（本地项目为 null） */
   sourceVersionInfo: SourceVersionInfo | null
+}
+
+function safeState(state: ProjectPersistedState): ProjectPersistedState {
+  const params = state.params ? withoutSecrets(state.params) : null
+  if (params) params.enable_patch = false
+  // 清除密钥后必须重新确认参数，避免刷新直接执行空口令配置。
+  const needsReview = state.params && (hasSecrets(state.params) || state.params.enable_patch)
+  return {
+    ...state, params,
+    preview: needsReview ? null : state.preview,
+    executeResult: state.executeResult?.status ? state.executeResult : null
+  }
 }
 
 function loadPersistedState(): ProjectPersistedState | null {
@@ -45,7 +59,9 @@ function loadPersistedState(): ProjectPersistedState | null {
     if (!raw) return null
     const parsed = JSON.parse(raw)
     if (!parsed || parsed.version !== STORAGE_VERSION || !parsed.state) return null
-    return parsed.state as ProjectPersistedState
+    const state = safeState(parsed.state)
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: STORAGE_VERSION, state }))
+    return state
   } catch {
     return null
   }
@@ -69,6 +85,7 @@ export const useProjectStore = defineStore('project', () => {
   /** 来源类型：directory 或 zip */
   const sourceType = ref<'directory' | 'zip'>(persisted?.sourceType ?? 'directory')
   /** zip 文件的原始路径（仅 zip 模式） */
+  const downloadedZip = ref(persisted?.downloadedZip ?? false)
   const zipPath = ref<string>(persisted?.zipPath ?? '')
   /** zip 解压的临时根目录（仅 zip 模式，清理时使用） */
   const extractRoot = ref<string>(persisted?.extractRoot ?? '')
@@ -85,6 +102,7 @@ export const useProjectStore = defineStore('project', () => {
    * 由后端 run_transform 的进程内在途互斥兜底（重复触发立即报错，不会并发改造）。
    */
   const executing = ref(false)
+  const requiresReview = ref(!!persisted?.params && !persisted.preview && !persisted.executeResult)
 
   // 状态变化时写回 localStorage；resetFlow 清空状态也会同步清空持久化。
   // 静默失败：localStorage 不可用（满/禁用）不阻断主流程。
@@ -97,6 +115,7 @@ export const useProjectStore = defineStore('project', () => {
       executeResult: executeResult.value,
       sourceType: sourceType.value,
       zipPath: zipPath.value,
+      downloadedZip: downloadedZip.value,
       extractRoot: extractRoot.value,
       outputDir: outputDir.value,
       sourceVersionInfo: sourceVersionInfo.value
@@ -105,7 +124,7 @@ export const useProjectStore = defineStore('project', () => {
       try {
         localStorage.setItem(
           STORAGE_KEY,
-          JSON.stringify({ version: STORAGE_VERSION, state })
+          JSON.stringify({ version: STORAGE_VERSION, state: safeState(state) })
         )
       } catch {
         // ignore
@@ -123,7 +142,7 @@ export const useProjectStore = defineStore('project', () => {
     const recognized = projectInfo.value?.confidence.recognized ?? false
     if (executeResult.value) return 5
     if (preview.value?.success) return 4
-    if (params.value && recognized) return 3
+    if (params.value && recognized && !requiresReview.value) return 3
     if (recognized) return 2
     if (rootPath.value) return 1
     return 0
@@ -158,6 +177,7 @@ export const useProjectStore = defineStore('project', () => {
     executeResult.value = null
     sourceType.value = 'directory'
     zipPath.value = ''
+    downloadedZip.value = false
     extractRoot.value = ''
     outputDir.value = ''
     sourceVersionInfo.value = null
@@ -170,7 +190,9 @@ export const useProjectStore = defineStore('project', () => {
    * 会按新参数重新执行；持久化 watch 会同步清掉 localStorage 里的旧结果。
    */
   function setParams(p: CustomizeParams) {
+    requiresReview.value = false
     params.value = p
+    preview.value = null
     executeResult.value = null
   }
 
@@ -224,9 +246,11 @@ export const useProjectStore = defineStore('project', () => {
     executeResult,
     sourceType,
     zipPath,
+    downloadedZip,
     extractRoot,
     outputDir,
     sourceVersionInfo,
+    requiresReview,
     executing,
     log,
     clearLogs,

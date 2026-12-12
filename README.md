@@ -35,7 +35,7 @@
 - **外部服务连通性自检** — 参数配置页可对数据库 / SMTP 邮件 / OSS 三类外部服务做「测试连通」（本机 TCP 层探测，含往返耗时；地址兼容 `host:port` 与 endpoint URL，明确标注不验证账号密码）
 - **残留扫描** — 执行后自动校验旧包名/旧模块名残留
 - **执行报告** — 生成 Markdown 格式改造报告
-- **文件级改造 Diff** — 执行完成后在报告目录生成 `changes.patch`（unified diff，`git apply` 兼容，含新增/修改/删除/二进制变更统计）；zip 来源会重新解压原始压缩包构造改造前基准，目录来源直接以源目录为基准
+- **文件级改造 Diff** — 显式开启后生成并校验 `changes.patch`，保留原始字节和二进制内容。补丁可能包含密钥。
 - **命令行模式** — 独立二进制 `forge-cli`，配置文件驱动，可无人值守 / CI 集成（不打进 GUI 安装包）
 
 ## RuoYi-Cloud 说明
@@ -106,6 +106,61 @@ PostgreSQL（`db_type=postgresql`）：各服务的 Nacos 数据源条目整体�
 - `agents/kimi/`：[Kimi Code](https://www.kimi.com/code/docs/kimi-code-cli/customization/agents.html) 全局规则和自定义 Agents；用户级可复制到 `$KIMI_CODE_HOME/AGENTS.md` 与 `$KIMI_CODE_HOME/agents/`（默认 `~/.kimi-code/`），项目级可放入 `.kimi-code/AGENTS.md` 与 `.kimi-code/agents/`。
 
 三个开发角色按风险互斥选择：局部低风险修改使用 `lightweight-developer`，普通开发默认使用 `fullstack-developer`，只有已有需求或代码事实确认高风险时才使用 `senior-fullstack-developer`。根因不明时先探索定位，不直接按高级任务处理。
+
+### AI 开发环境一键初始化
+
+在参数配置的项目结构分区开启 AI 规范文件，选择工具，点击「一键初始化」。预览页展开任务可核对计划写入的路径，执行改造时才会创建文件。初始化保留已有同名文件，不改全局目录。原有「子智能体注入」是独立选项，开启时会在 AGENTS.md 中追加或更新带标记的协作说明。
+
+| 工具 | 项目规则 | 可选子代理目录 |
+|---|---|---|
+| Codex | `AGENTS.md` | `.codex/agents/` |
+| Claude Code | `CLAUDE.md` | `.claude/agents/` |
+| Kimi Code | `.kimi-code/AGENTS.md` | `.kimi-code/agents/` |
+| ZCode | `AGENTS.md` | `.zcode/agents/` |
+| Cursor | `.cursor/rules/ruoyi-forge.mdc` | 仅规则 |
+| GitHub Copilot | `.github/copilot-instructions.md` | 仅规则 |
+
+Codex 和 ZCode 共用根规则文件。子代理沿用随包定义，使用前请核对客户端项目配置支持和账号可用模型。开发文档包括 `docs/architecture.md`、`development.md`、`database.md` 和 `api-conventions.md`。规则和文档参考识别到的模块、前端脚本、数据库及功能开关，不能代替实际编译和运行验证。
+
+CLI 配置示例（合并到 `init-config` 生成的 JSON 中）
+
+```json
+{
+  "enable_ai_rules": true,
+  "ai_tools": ["codex", "claude"],
+  "ai_agents": true,
+  "ai_docs": true,
+  "enable_report": true,
+  "enable_patch": false
+}
+```
+
+### 输出与隐私
+
+- 目录来源和输出目录不得互相包含。手动选择的 ZIP 不会被清理。工具仅自动清理本进程登记的临时资源，跨进程恢复后可能保留旧临时文件。
+- 向导和历史只保存脱敏参数，首次加载会清除旧记录的凭据。刷新或应用历史后需重新填写。分享配置请使用「脱敏导出」，完整导出、CLI 配置和实际生成的应用配置可能包含明文凭据。
+- 关闭执行报告时也跳过补丁。开启完整补丁需要本机 Git，工具以原始字节生成二进制兼容补丁，在隔离基准上执行 `git apply --check`。排除构建缓存、IDE、Git 和报告目录。超过 20 MB 或验证失败则不给出补丁，改造结果显示警告。补丁可包含源文件和输出配置中的密钥，禁止公开分享。报告目录会加入输出项目的 `.gitignore`。
+- 需要逐字节还原时，请在与改造前完全相同的原始副本中运行 `git -c core.autocrlf=false apply --whitespace=nowarn /path/to/changes.patch`，避免 Windows 全局自动换行设置改变新文件。
+- 执行结果的 `status` 为 `SUCCESS`、`WARNING`、`VALIDATION_FAILED` 或 `FAILED`。前两种 `success=true`，后两种 `success=false`，对应 CLI 改造退出码分别为 0、1。参数或调用错误单独处理。
+
+### 双仓同步与发布
+
+维护者本地 `master` 同步到 Gitee 的 `origin/master` 和 GitHub 的 `github/main`。第一次使用时请确认 `git remote -v` 的两个别名及推送地址正确。
+
+| 命令 | 用途 |
+|---|---|
+| `npm run version:sync -- 1.1.1` | 修改 npm、Tauri、Cargo 和两份锁文件的版本，省略版本时跟随 package.json |
+| `npm run check:release -- --local` | 离线检查版本、模板和子代理资源 |
+| `npm run push:all` | 只读核对两端，检查已提交的 HEAD 能否快进 |
+| `npm run push:all -- --apply` | 工作区干净后顺序推送两端，不强推，失败可重试 |
+| `npm run check:release` | 要求两端与 HEAD 一致，检查工作区、版本与标签冲突 |
+| `npm run release:tag` | 只读演练打标签 |
+| `npm run release:tag -- --apply` | 创建版本标签并先推 Gitee 再推 GitHub，触发正式发布 |
+| `npm run build:cli`、`npm run package:cli` | 依次构建并生成独立 CLI 压缩包和 SHA-256 校验文件，输出到 `src-tauri/target/cli-bundles/` |
+
+两端推送不具备跨仓原子性。遇到中断可检查各自的分支与标签后重试。发布前运行 `npm ci`、`npm run build`、`npm run test:tools`、`cargo test --locked --manifest-path src-tauri/Cargo.toml -j 2`。
+
+向 GitHub main 推送涉及 package.json、Tauri 配置、scripts 或发布工作流的改动时，自动演练三平台构建。也可手动运行 Release 工作流。演练会上传构建产物并核对安装包、CLI 校验和及最终 DMG 内的应用签名和 arm64 架构。macOS 使用临时签名，未经 Apple 公证。演练通过后推送匹配版本的 v 标签，三平台重新构建并验证成功后才创建 GitHub Release。可在 `.github/releases/v版本号.md` 附加发行说明。Gitee 同步分支和标签，不自动创建 Gitee 发行页。
 
 ## 环境要求
 
@@ -195,7 +250,7 @@ forge-cli run --config forge.json [--source <zip或目录>] [--set k=v ...] [--j
 
 - 无 `--source` 时必须用配置里的 `_source`
 - 路径后缀为 `.zip` 时按 zip 处理，否则按目录处理
-- `--json`：进度 NDJSON（`{"type":"log",...}`），最后一行 `{"type":"result",...}`；进度日志与 `result` 均脱敏 JWT secret 与参数中的敏感密钥（GUI 报告仍保留明文，属既有行为）
+- `--json`：进度 NDJSON（`{"type":"log",...}`），最后一行 `{"type":"result",...}`；进度日志与 `result` 均脱敏 JWT secret 与参数中的敏感密钥
 - `--quiet`：只打印最终汇总
 - `--set`：按点路径覆盖 `CustomizeParams` 的 serde 字段名，值按 JSON 解析（bool / 数字 / 字符串）。非法字段或类型错误时退出码 2
 - 环境变量 `FORGE_SET="k=v;k2=v2"` 与 `--set` 同格式，可叠加（`init-config` / `preview` / `run` 均生效）
@@ -303,7 +358,8 @@ forge-cli doctor --dir <项目目录>
 | enable_generator_mybatis_plus | boolean | `true` | 代码生成器模板适配 MyBatis-Plus |
 | enable_long_id_json_string | boolean | `true` | Long 主键序列化为字符串，避免前端精度丢失 |
 | enable_snowflake_id | boolean | `false` | 全局雪花 ID：insert 手动 setId，禁用自增 |
-| enable_report | boolean | `true` | 生成 Markdown 改造报告（同目录附 `changes.patch` 文件级 Diff 补丁） |
+| enable_report | boolean | `true` | 生成 Markdown 改造报告 |
+| enable_patch | boolean | `false` | 报告开启时导出完整补丁，含配置原文，需要 Git |
 | enable_delivery_doc | boolean | `true` | 生成交付文档 `DELIVERY.md`（项目概览 / 服务与端口 / 数据库与中间件 / 启动指南 / 安全清单） |
 | enable_compile_check | boolean | `false` | 编译冒烟检查：执行阶段对产物跑 `mvn -q -DskipTests compile` 验证可编译性。需本机安装 Maven 与 JDK，未安装自动跳过（任务置 Skipped）；首次运行需联网下载依赖，耗时较长（超时上限 10 分钟） |
 | enable_frontend_build_check | boolean | `false` | 前端构建冒烟检查：执行阶段对产物前端目录跑包管理器 `install + run build` 验证可构建性。需本机安装 Node.js（替换 UI 为 vben 模板时需 pnpm，未装自动跳过）；首次运行需联网下载依赖，耗时较长（install 与 build 各 15 分钟超时） |
@@ -361,7 +417,10 @@ forge-cli doctor --dir <项目目录>
 | nacos_username | string | `""` | live Nacos 发布登录用户名；空 = 回退官方 `nacos`。仅用于工具回填运行中的 Nacos，不写入产物文件 |
 | nacos_password | string | `""` | live Nacos 发布登录密码；空 = 回退官方 `nacos`。不写入产物文件；报告、CLI 输出与 DELIVERY.md 脱敏 |
 | enable_frontend_split | boolean | `false` | 前后端分离：前端目录拆出根目录，与后端平级 |
-| enable_ai_rules | boolean | `true` | 生成 AI 规范文件（`AGENTS.md` + `CLAUDE.md`） |
+| enable_ai_rules | boolean | `true` | 生成项目级 AI 规则 |
+| ai_tools | string[] | `[]` | 可选 codex、claude、kimi、zcode、cursor、copilot。空数组使用 Codex 和 Claude Code |
+| ai_agents | boolean | `false` | 安装所选工具的项目级子代理 |
+| ai_docs | boolean | `false` | 生成四份开发文档 |
 | enable_sub_agents | boolean | `false` | 向 `AGENTS.md` 注入子智能体协作说明 |
 | sub_agents_description | string | `""` | 注入 `AGENTS.md` 的子智能体说明（可由扫描 `agents/` 生成） |
 | enable_oss | boolean | `false` | 是否引入 OSS（阿里云 / 腾讯云 / MinIO / 七牛）。分离版 `POST /common/oss/upload`；Cloud `POST /system/oss/upload`（走网关 `/system/**`，需登录）。不改官方本地上传 `/common/upload` 或 Cloud `/file/upload` |

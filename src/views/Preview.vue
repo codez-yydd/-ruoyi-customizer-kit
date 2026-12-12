@@ -176,6 +176,16 @@ function goExecute() {
       <div v-if="preview" class="rf-card">
         <h3 class="section-title">任务清单</h3>
         <el-table :data="preview.tasks" stripe size="default">
+          <el-table-column type="expand">
+            <template #default="{ row }">
+              <div class="task-files">
+                <div v-for="path in row.created_files" :key="'add' + path">新增 <code>{{ path }}</code></div>
+                <div v-for="path in row.affected_files" :key="'edit' + path">影响 <code>{{ path }}</code></div>
+                <div v-for="path in row.affected_dirs" :key="'dir' + path">目录 <code>{{ path }}</code></div>
+                <span v-if="!row.created_files.length && !row.affected_files.length && !row.affected_dirs.length">具体路径在执行时确定</span>
+              </div>
+            </template>
+          </el-table-column>
           <el-table-column prop="id" label="序号" width="60" />
           <el-table-column prop="name" label="任务" min-width="240" />
           <el-table-column label="风险" width="90">
@@ -206,6 +216,7 @@ function goExecute() {
 </template>
 
 <style scoped>
+.task-files { padding: 8px 48px; line-height: 1.8; overflow-wrap: anywhere; }
 .preview {
   display: flex;
   flex-direction: column;

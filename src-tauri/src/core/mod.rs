@@ -248,6 +248,9 @@ pub struct CustomizeParams {
     #[serde(default)]
     pub enable_snowflake_id: bool,
     pub enable_report: bool,
+    /// 补丁包含配置原文，仅显式开启时生成。
+    #[serde(default)]
+    pub enable_patch: bool,
     /// 生成交付文档 DELIVERY.md（项目概览/端口/启动指南/安全清单），默认开
     #[serde(default = "default_true")]
     pub enable_delivery_doc: bool,
@@ -322,7 +325,7 @@ pub struct CustomizeParams {
     /// 是否启用安全加固（admin 密码、关闭注册、清除演示账号等）
     #[serde(default)]
     pub enable_security: bool,
-    /// admin 新密码明文（留空则不修改密码；执行后明文会回显到报告）
+    /// admin 新密码明文（留空则不修改密码；不写入报告）
     #[serde(default)]
     pub admin_password: String,
     /// 是否清除演示账号数据（ry / ryadmin 等）
@@ -398,6 +401,13 @@ pub struct CustomizeParams {
     /// 是否生成 AI 规范文件（AGENTS.md + CLAUDE.md）
     #[serde(default = "default_true")]
     pub enable_ai_rules: bool,
+    /// 空列表保留旧版 AGENTS.md + CLAUDE.md 行为。
+    #[serde(default)]
+    pub ai_tools: Vec<String>,
+    #[serde(default)]
+    pub ai_docs: bool,
+    #[serde(default)]
+    pub ai_agents: bool,
     /// 是否向 AGENTS.md 注入子智能体协作说明
     #[serde(default)]
     pub enable_sub_agents: bool,
@@ -610,6 +620,7 @@ impl Default for CustomizeParams {
             enable_long_id_json_string: true,
             enable_snowflake_id: false,
             enable_report: true,
+            enable_patch: false,
             enable_delivery_doc: true,
             enable_compile_check: false,
             enable_frontend_build_check: false,
@@ -657,6 +668,9 @@ impl Default for CustomizeParams {
             clean_quartz: false,
             enable_frontend_split: false,
             enable_ai_rules: true,
+            ai_tools: Vec::new(),
+            ai_docs: false,
+            ai_agents: false,
             enable_sub_agents: false,
             sub_agents_description: String::new(),
             enable_oss: false,
@@ -723,6 +737,9 @@ impl CustomizeParams {
     /// 规则：新包名须符合 Java package 规范；新模块前缀须符合 Maven artifactId 规范；
     /// 新包名不能与原包名相同；新模块前缀不能与原前缀相同。
     pub fn validate(&self) -> Option<String> {
+        if let Some(tool) = self.ai_tools.iter().find(|t| !matches!(t.as_str(), "codex" | "claude" | "kimi" | "zcode" | "cursor" | "copilot")) {
+            return Some(format!("不支持的 AI 工具：{tool}"));
+        }
         if !is_valid_java_package(&self.new_package) {
             return Some(format!("新包名「{}」不合法：须为小写字母/数字/点号/下划线/$ 组成，每段以字母开头", self.new_package));
         }
@@ -753,6 +770,9 @@ impl CustomizeParams {
         // （目录存在但为空属于用户预建目录，允许）
         if !self.output_dir.trim().is_empty() {
             let out = std::path::Path::new(self.output_dir.trim());
+            if out.exists() && !out.is_dir() {
+                return Some("输出路径必须是目录".into());
+            }
             if out.is_dir() {
                 if let Ok(mut entries) = std::fs::read_dir(out) {
                     if entries.next().is_some() {

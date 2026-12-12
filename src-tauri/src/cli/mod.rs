@@ -34,6 +34,7 @@ pub fn default_params() -> CustomizeParams {
         enable_long_id_json_string: true,
         enable_snowflake_id: false,
         enable_report: true,
+        enable_patch: false,
         enable_delivery_doc: true,
         enable_compile_check: false,
         enable_frontend_build_check: false,
@@ -71,6 +72,9 @@ pub fn default_params() -> CustomizeParams {
         clean_quartz: false,
         enable_frontend_split: false,
         enable_ai_rules: true,
+        ai_tools: Vec::new(),
+        ai_docs: false,
+        ai_agents: false,
         enable_sub_agents: false,
         sub_agents_description: String::new(),
         enable_oss: false,
@@ -473,19 +477,13 @@ fn cmd_run(
         template_dir: None,
     };
 
-    // CLI 日志流脱敏（A2）：进度日志可能携带 secret 明文（典型如 JWT secret 留空时
-    // 随机生成的密钥，见 core/executor.rs execute_all 的日志），最终结果已有
-    // sanitize_execute_response_for_cli，日志流不得旁路该防线。收集参数中的
-    // 实际敏感值做按值替换（覆盖「secret 值出现在任意 message」的场景），
-    // 运行时随机生成的值则由 redact_cli_secrets 的已知文案模式兜底。
-    // --json（NDJSON）与普通文本两种输出共用同一脱敏。GUI 链路（AppHandle emit）
-    // 保持明文（既有行为，本次不改）。
+    // 普通文本与 NDJSON 共用同一套日志脱敏规则。
     let secret_values = collect_secret_values(&opts.params);
     let resp = pipeline::run_transform(&opts, &|ev: &LogEvent| {
         let sanitized = sanitize_log_event_for_cli(ev, &secret_values);
         emit_log(&sanitized, as_json, quiet);
     })?;
-    // CLI 输出脱敏：GUI 报告仍保留明文（既有行为）
+    // CLI 输出额外脱敏。
     let resp = sanitize_execute_response_for_cli(&resp);
 
     if as_json {
@@ -498,11 +496,7 @@ fn cmd_run(
         print_run_summary(&resp);
     }
 
-    let check_fail = resp
-        .checks
-        .iter()
-        .any(|c| matches!(c.result, crate::core::validator::CheckResult::Fail));
-    if resp.failed_count > 0 || check_fail || !resp.success {
+    if !resp.success {
         Ok(ExitCode::from(1))
     } else {
         Ok(ExitCode::SUCCESS)
@@ -925,7 +919,8 @@ fn print_run_summary(resp: &ExecuteResponse) {
         .filter(|c| matches!(c.result, crate::core::validator::CheckResult::Fail))
         .count();
     println!(
-        "汇总：成功={} 失败任务={} 校验失败项={} 输出目录={} 报告={} 交付文档={}",
+        "汇总：状态={} 成功={} 失败任务={} 校验失败项={} 输出目录={} 报告={} 交付文档={}",
+        serde_json::to_value(resp.status).unwrap().as_str().unwrap(),
         resp.success,
         resp.failed_count,
         check_fail,
@@ -1400,6 +1395,7 @@ mod tests {
         let assigned = format!("其它说明；JWT secret 已设置为「{secret}」");
 
         let mut resp = ExecuteResponse {
+            status: pipeline::Outcome::Success,
             success: true,
             message: generated.clone(),
             task_results: vec![crate::core::executor::TaskResult {

@@ -49,6 +49,7 @@ router.beforeEach((to) => {
   if (step < 0) return true // home 始终放行
   const store = useProjectStore()
   // 未选项目时（maxStep=0）禁止进入任何后续步骤
+  if (step > 2 && store.requiresReview && store.maxStep >= 2) return { name: 'config' }
   if (step > store.maxStep) {
     return { name: 'home' }
   }

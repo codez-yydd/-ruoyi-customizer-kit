@@ -74,10 +74,7 @@ where
     let params = if params.enable_jwt && params.jwt_secret.is_empty() {
         let mut p = params.clone();
         p.jwt_secret = crate::core::security::effective_jwt_secret(params);
-        log(&format!(
-            "JWT secret 留空，已生成随机强密钥（{}）并下发各任务，请妥善保管",
-            p.jwt_secret
-        ));
+        log("JWT secret 留空，已生成随机强密钥，请查看项目配置");
         resolved_params = p;
         &resolved_params
     } else {
@@ -338,6 +335,25 @@ where
         std::fs::rename(&from, &to).map_err(|e| format!("重命名 {} 失败：{e}", from.display()))?;
         r.renamed_dirs += 1;
         log(&format!("重命名 {} → {}", rel, to.strip_prefix(root).unwrap_or(&to).display()));
+    }
+    // 官方启动脚本仍引用旧模块和 jar。仅在 admin 模块已迁移后处理这些已知入口。
+    let admin = format!("{new_prefix}admin");
+    if root.join(&admin).is_dir() {
+        let old = format!("{old_prefix}admin");
+        for name in ["bin/run.bat", "ry.bat", "ry.sh"] {
+            let path = root.join(name);
+            if !path.is_file() { continue; }
+            if let Some(content) = crate::utils::file::read_text(&path) {
+                let updated = content.replace(&format!("{old}.jar"), &format!("{admin}.jar"))
+                    .replace(&format!("{old}/target"), &format!("{admin}/target"))
+                    .replace(&format!(r"{old}\target"), &format!(r"{admin}\target"));
+                if updated != content {
+                    crate::utils::file::write_text(&path, &updated)?;
+                    r.modified_files += 1;
+                    log(&format!("同步启动脚本：{name}"));
+                }
+            }
+        }
     }
     Ok(())
 }

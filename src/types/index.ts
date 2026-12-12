@@ -141,6 +141,7 @@ export interface CustomizeParams {
   /** 全局雪花ID：insert 手动 setId（Hutool 雪花算法），全局禁用自增 */
   enable_snowflake_id: boolean
   enable_report: boolean
+  enable_patch: boolean
   /** 生成交付文档 DELIVERY.md（项目概览/端口/启动指南/安全清单） */
   enable_delivery_doc: boolean
   /** 编译冒烟检查：执行阶段对产物跑 mvn compile 验证可编译性（需本机 Maven+JDK，未安装自动跳过） */
@@ -190,7 +191,7 @@ export interface CustomizeParams {
   // ---- 安全加固 ----
   /** 是否启用安全加固（admin 密码、关闭注册、清除演示账号等） */
   enable_security: boolean
-  /** admin 新密码明文（留空则不修改；执行后明文会回显到报告） */
+  /** admin 新密码明文（留空则不修改；报告不回显明文） */
   admin_password: string
   /** 是否清除演示账号数据（ry / ryadmin 等） */
   clean_demo_users: boolean
@@ -205,7 +206,7 @@ export interface CustomizeParams {
   db_port: number
   /** 数据库账号，默认 root */
   db_username: string
-  /** 数据库密码，可空（空则写入空密码）；历史与导出原样保存，输入框用 show-password 遮挡 */
+  /** 数据库密码，可空（空则写入空密码）；历史与脱敏导出不保存，输入框用 show-password 遮挡 */
   db_password: string
   /** Cloud 配置库名（兼容 CLI/旧导入）。留空则：有 db_name 用 `{db_name}-config`，否则 ry-config */
   config_db_name: string
@@ -241,6 +242,9 @@ export interface CustomizeParams {
   // ---- AI 规范文件 ----
   /** 是否生成 AI 规范文件（AGENTS.md + CLAUDE.md） */
   enable_ai_rules: boolean
+  ai_tools: string[]
+  ai_docs: boolean
+  ai_agents: boolean
   /** 是否向 AGENTS.md 注入子智能体协作说明 */
   enable_sub_agents: boolean
   /** 注入 AGENTS.md 的子智能体说明（由扫描 agents/ 生成，可编辑） */
@@ -518,6 +522,7 @@ export interface CheckItem {
 
 /** execute_transform 命令响应 */
 export interface ExecuteResponse {
+  status: 'SUCCESS' | 'WARNING' | 'VALIDATION_FAILED' | 'FAILED'
   success: boolean
   message: string
   task_results: TaskResult[]

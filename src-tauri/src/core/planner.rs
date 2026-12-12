@@ -841,12 +841,12 @@ pub fn plan(
     if params.enable_ai_rules {
         tasks.push(Task {
             id: next_id(&tasks),
-            name: "生成 AI 规范文件（AGENTS.md + CLAUDE.md）".into(),
+            name: "生成 AI 规范文件与项目开发环境".into(),
             task_type: TaskType::GenerateAiRules,
             risk_level: RiskLevel::Low,
             affected_files: vec![],
             affected_dirs: vec![],
-            created_files: vec!["AGENTS.md".into(), "CLAUDE.md".into()],
+            created_files: crate::core::ai_rules::targets(params).unwrap_or_default(),
             status: TaskStatus::Pending,
             error_message: String::new(),
         });
@@ -1126,12 +1126,16 @@ pub fn plan(
     if params.enable_report {
         tasks.push(Task {
             id: next_id(&tasks),
-            name: "生成 Markdown 执行报告".into(),
+            name: if params.enable_patch { "生成执行报告和完整补丁（含敏感配置）" } else { "生成 Markdown 执行报告" }.into(),
             task_type: TaskType::GenerateReport,
-            risk_level: RiskLevel::Low,
+            risk_level: if params.enable_patch { RiskLevel::High } else { RiskLevel::Low },
             affected_files: vec![],
             affected_dirs: vec![],
-            created_files: vec![".ry-forge-report/<timestamp>/report.md".into()],
+            created_files: {
+                let mut files = vec![".ry-forge-report/<timestamp>/report.md".into()];
+                if params.enable_patch { files.push(".ry-forge-report/<timestamp>/changes.patch".into()); }
+                files
+            },
             status: TaskStatus::Pending,
             error_message: String::new(),
         });

@@ -1,6 +1,6 @@
 {
   "name": "ruoyi-forge",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "description": "RuoYi Forge / 若依锻造台 — 面向若依新项目初始化的快速定制工具",
@@ -10,7 +10,13 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "typecheck": "vue-tsc --noEmit",
-    "build:cli": "cargo build --release --bin forge-cli",
+    "build:cli": "cargo build --manifest-path src-tauri/Cargo.toml --locked --release --bin forge-cli",
+    "test:tools": "node --test scripts/privacy.test.mjs scripts/release.test.mjs",
+    "version:sync": "node scripts/release.mjs version",
+    "check:release": "node scripts/release.mjs check",
+    "push:all": "node scripts/release.mjs push",
+    "release:tag": "node scripts/release.mjs tag",
+    "package:cli": "node scripts/package-cli.mjs",
     "build:mac": "APPLE_SIGNING_IDENTITY=- tauri build && sh scripts/fix-macos-sign.sh"
   },
   "dependencies": {

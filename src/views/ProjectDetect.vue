@@ -100,6 +100,9 @@ async function backToHome() {
       // 忽略清理失败，不阻断返回
     }
   }
+  if (store.downloadedZip && store.zipPath) {
+    await api.cleanupTempFile(store.zipPath).catch(() => {})
+  }
   store.resetFlow()
   router.push({ name: 'home' })
 }

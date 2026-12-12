@@ -107,7 +107,17 @@ async function run() {
   if (!projectInfo.value || !params.value) return
   // 双保险：执行中不允许再次触发（正常入口由 onMounted 的 executing 检查拦截）
   if (store.executing) return
-  // 执行前端口占用预检：用户取消则中止（不置 executing）
+  if (params.value.enable_report && params.value.enable_patch) {
+    try {
+      await ElMessageBox.confirm('完整补丁会保留原始文件和生成配置中的密码、密钥及二进制内容。仅在可信环境下保存，切勿公开分享。', '确认导出完整补丁', {
+        type: 'warning', confirmButtonText: '生成完整补丁', cancelButtonText: '返回配置'
+      })
+    } catch {
+      await router.push({ name: 'config' })
+      return
+    }
+  }
+  // 执行前端口占用预检
   if (!(await confirmPortsFree())) return
   running.value = true
   store.setExecuting(true)
@@ -116,7 +126,7 @@ async function run() {
     const resp = await api.executeTransform(projectInfo.value, params.value, sourceType.value, zipPath.value || undefined)
     result.value = resp
     store.setExecuteResult(resp)
-    store.log(resp.message, resp.success ? 'SUCCESS' : 'WARN')
+    store.log(resp.message, resp.status === 'SUCCESS' ? 'SUCCESS' : resp.success ? 'WARN' : 'ERROR')
     // 执行成功后清理识别用的临时目录（zip 解压根或 git clone 根）与官方拉取的临时 zip
     if (resp.success) {
       if (extractRoot.value) {
@@ -124,7 +134,7 @@ async function run() {
       }
       await cleanupTempZip()
     }
-    // 执行成功后保存配置到历史记录（完整参数，含密码与密钥）
+    // 执行成功后保存配置到历史记录（不含密码和密钥）
     if (resp.success && params.value) {
       profilesStore.addHistory(params.value)
     }
@@ -157,11 +167,11 @@ async function cleanupTempDir() {
 }
 
 /**
- * 清理官方拉取遗留的临时 zip 文件（后端仅允许删除系统临时目录内的文件，
+ * 清理官方拉取遗留的临时 zip 文件（后端仅清理本进程登记的资源，
  * 用户自选的本地 zip 会被安全跳过；静默失败，不阻断流程）
  */
 async function cleanupTempZip() {
-  if (sourceType.value !== 'zip' || !zipPath.value) return
+  if (!store.downloadedZip || sourceType.value !== 'zip' || !zipPath.value) return
   try {
     await api.cleanupTempFile(zipPath.value)
   } catch (e) {
@@ -326,7 +336,7 @@ async function copyDiffPatchPath() {
 
       <div v-if="result" class="rf-card">
         <el-alert
-          :type="result.success ? 'success' : 'warning'"
+          :type="result.status === 'SUCCESS' ? 'success' : result.success ? 'warning' : 'error'"
           :title="result.message"
           :closable="false"
           show-icon
@@ -362,7 +372,7 @@ async function copyDiffPatchPath() {
           v-if="checkFailCount"
           class="check-alert"
           type="error"
-          :title="`校验存在失败项：${checkFailCount} 失败 / ${checkWarnCount} 警告，请查看下方说明并在报告中确认处理方案`"
+          :title="`校验存在失败项：${checkFailCount} 失败 / ${checkWarnCount} 警告，请查看下方说明`"
           :closable="false"
           show-icon
         />

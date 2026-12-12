@@ -342,7 +342,7 @@ pub(crate) fn format_duration(d: Duration) -> String {
 }
 
 /// 超时终止：Windows 下 mvn.cmd 由 cmd.exe 代理启动，仅 kill 父进程会留下
-/// java（或测试里的 ping）等子进程继续占用管道句柄，读线程因此收不到 EOF；
+/// java（或测试里的 PowerShell）等子进程继续占用管道句柄，读线程因此收不到 EOF；
 /// 用 `taskkill /T /F` 连同进程树一起终止。其他平台直接 kill 子进程。
 ///（npm.cmd / pnpm.cmd 同为由 cmd.exe 代理启动的形态，frontend_smoke 复用本函数）
 pub(crate) fn kill_process_tree(child: &mut std::process::Child) {
@@ -358,8 +358,8 @@ pub(crate) fn kill_process_tree(child: &mut std::process::Child) {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             let _ = cmd.creation_flags(CREATE_NO_WINDOW);
         }
-        // taskkill 本身执行成功（无论目标是否已退出）即认为树已终止
-        if cmd.status().is_ok() {
+        // 进程能启动不代表终止成功，非零退出也需要回退到 child.kill。
+        if cmd.status().is_ok_and(|status| status.success()) {
             return;
         }
     }
@@ -543,7 +543,7 @@ mod tests {
         fs::create_dir_all(&project).unwrap();
         // 睡 60 秒的假 mvn，配 1 秒超时 → 必超时
         let body = if cfg!(windows) {
-            "ping -n 60 127.0.0.1 >nul"
+            "powershell.exe -NoProfile -NonInteractive -Command Start-Sleep -Seconds 60"
         } else {
             "sleep 60"
         };

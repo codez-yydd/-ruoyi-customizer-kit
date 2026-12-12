@@ -1,7 +1,7 @@
 // 子智能体协作说明：递归扫描 agents/ 目录，生成说明文本并注入 AGENTS.md。
 //
 // 设计：
-// - 数据源：kit 根目录 agents/（含 claude/、kimi/、zcode/ 子目录）下递归扫描的 *.md
+// - 数据源：kit 根目录 agents/（含 claude/、codex/、kimi/、zcode/ 子目录）下递归扫描的 *.md / *.toml
 //   （每个文件含 YAML frontmatter：name + description）；多套客户端定义 name 相同，
 //   按 name 去重（保留首个命中）
 // - 说明文本：静态框架模板（sub-agents-framework.md）+ 动态扫描出的各智能体小节
@@ -19,11 +19,11 @@ const END_MARKER: &str = "<!-- SUB_AGENTS_RULES_END -->";
 /// 开发态直接用仓库根 agents/（CARGO_MANIFEST_DIR/../agents）；
 /// 打包态走 core::paths 统一解析链（agents/ 打包进 resource_dir，
 /// Windows 与 exe 同目录、macOS/Linux 布局由注入基址覆盖），最终兜底 current_dir/agents。
-fn agents_source_dir() -> PathBuf {
+pub(crate) fn agents_source_dir() -> PathBuf {
     let primary = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("agents");
-    if primary.is_dir() {
+    if cfg!(debug_assertions) && primary.is_dir() {
         return primary;
     }
     paths::resolve_dir("agents").unwrap_or(primary)
@@ -34,7 +34,7 @@ fn framework_template_path() -> PathBuf {
     paths::resolve("templates/ruoyi-vue/ai-rules/sub-agents-framework.md")
 }
 
-/// 递归扫描 agents/ 目录（含子目录）下所有 *.md，返回 (name, description) 列表，
+/// 递归扫描 agents/ 目录（含子目录）下所有 *.md / *.toml，返回 (name, description) 列表，
 /// 按 name 字母序排列。解析各文件首部 YAML frontmatter 中的 name 与 description
 /// 字段；缺失则跳过该文件。多套客户端定义 name 相同，按 name 去重（保留首个命中）。
 fn scan_agents() -> Vec<(String, String)> {
@@ -44,20 +44,24 @@ fn scan_agents() -> Vec<(String, String)> {
     found.into_iter().collect()
 }
 
-/// 递归遍历 dir 下所有 *.md 文件并解析 frontmatter，结果按 name 去重写入 out。
+/// 递归遍历 dir 下所有 *.md / *.toml 文件并解析 frontmatter，结果按 name 去重写入 out。
 /// 非 frontmatter 文件（如 zcode/AGENTS.md、claude/CLAUDE.md、kimi/AGENTS.md）解析出空 name，自然跳过。
 /// read_dir 的遍历顺序不作保证，因此先收集全部路径并按字典序排序后再解析，
 /// 使「同 name 去重保留首个命中」跨环境确定为路径靠前的文件（claude/ 先于 kimi/、zcode/）。
 fn walk_agent_files(dir: &Path, out: &mut std::collections::BTreeMap<String, String>) {
     let mut paths = Vec::new();
-    collect_agent_md_paths(dir, &mut paths);
+    collect_agent_paths(dir, &mut paths);
     paths.sort();
     for path in paths {
         let content = match std::fs::read_to_string(&path) {
             Ok(c) => c,
             Err(_) => continue,
         };
-        let (name, desc) = parse_frontmatter(&content);
+        let (name, desc) = if path.extension().and_then(|s| s.to_str()) == Some("toml") {
+            let Ok(value) = toml::from_str::<toml::Table>(&content) else { continue; };
+            let field = |k: &str| value.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_owned();
+            (field("name"), field("description"))
+        } else { parse_frontmatter(&content) };
         let name = name.trim();
         if name.is_empty() {
             continue;
@@ -66,8 +70,8 @@ fn walk_agent_files(dir: &Path, out: &mut std::collections::BTreeMap<String, Str
     }
 }
 
-/// 递归收集 dir 下所有 *.md 文件路径（read_dir 失败的目录直接忽略）。
-fn collect_agent_md_paths(dir: &Path, out: &mut Vec<PathBuf>) {
+/// 递归收集 dir 下所有 *.md / *.toml 文件路径（read_dir 失败的目录直接忽略）。
+fn collect_agent_paths(dir: &Path, out: &mut Vec<PathBuf>) {
     let entries = match std::fs::read_dir(dir) {
         Ok(it) => it,
         Err(_) => return,
@@ -75,8 +79,8 @@ fn collect_agent_md_paths(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            collect_agent_md_paths(&path, out);
-        } else if path.extension().and_then(|e| e.to_str()) == Some("md") {
+            collect_agent_paths(&path, out);
+        } else if matches!(path.extension().and_then(|e| e.to_str()), Some("md" | "toml")) {
             out.push(path);
         }
     }
@@ -131,7 +135,7 @@ pub fn build_default_description() -> Result<String, String> {
 
     let agents = scan_agents();
     let sections = if agents.is_empty() {
-        "> 暂未扫描到任何子智能体（请在 agents/ 目录下放置 *.md 智能体定义）。".to_string()
+        "> 暂未扫描到任何子智能体（请在 agents/ 目录下放置 *.md / *.toml 智能体定义）。".to_string()
     } else {
         agents
             .iter()

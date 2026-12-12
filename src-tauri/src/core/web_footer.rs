@@ -611,7 +611,7 @@ fn patch_classic_frontend(ui: &Path, log: &dyn Fn(&str)) -> Option<(usize, usize
     let settings_drawer = ui.join("src/layout/components/Settings/index.vue");
     if read_write_checked(&settings_drawer, |content| {
         let re = regex::Regex::new(
-            r#"(?s)\n\s*<div class="drawer-item">\s*<span>底部版权</span>\s*<el-switch[^>]*/>\s*</div>"#,
+            r#"(?s)\r?\n\s*<div class="drawer-item">\s*<span>底部版权</span>\s*<el-switch[^>]*/>\s*</div>"#,
         )
         .unwrap();
         re.replace(content, "").to_string()

@@ -858,9 +858,9 @@ mod tests {
         let project = dir.path().join("project");
         fs::create_dir_all(&project).unwrap();
         // 睡 60 秒的假 pnpm，配 1 秒超时 → 必超时（与编译冒烟的 timeout 测试同手法：
-        // Windows 用 ping 模拟 sleep，孙进程持有管道写端验证 taskkill /T /F 杀树）
+        // Windows 用 Start-Sleep 模拟慢命令，孙进程持有管道写端验证 taskkill /T /F 杀树）
         let body = if cfg!(windows) {
-            "ping -n 60 127.0.0.1 >nul"
+            "powershell.exe -NoProfile -NonInteractive -Command Start-Sleep -Seconds 60"
         } else {
             "sleep 60"
         };

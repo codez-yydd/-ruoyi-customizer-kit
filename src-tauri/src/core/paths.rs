@@ -97,6 +97,10 @@ pub(crate) fn resolve_chain(
             return p;
         }
     }
+    #[cfg(not(debug_assertions))]
+    if let Some(path) = exe_side_candidates(relative).into_iter().find(|p| p.exists()) {
+        return path;
+    }
     if primary.exists() {
         return primary;
     }

@@ -40,6 +40,7 @@ fn build_mini_project() -> tempfile::TempDir {
         root.join("ruoyi-admin/src/main/java/com/ruoyi/RuoYiApplication.java"),
         "package com.ruoyi;\npublic class RuoYiApplication {}\n",
     );
+    write(root.join("bin/run.bat"), "cd ../ruoyi-admin/target\r\njava -jar ruoyi-admin.jar\r\n");
     let ui = root.join("ruoyi-ui");
     fs::create_dir_all(ui.join("src/views")).unwrap();
     write(ui.join("package.json"), "{\"name\":\"ruoyi\"}");
@@ -72,6 +73,7 @@ fn run_transform_on_temp_directory() {
         enable_config_rewrite: true,
         enable_logback_rewrite: true,
         enable_report: true,
+        enable_patch: true,
         enable_uniapp: false,
         output_dir: out.path().to_string_lossy().to_string(),
         ..CustomizeParams::default()
@@ -100,6 +102,8 @@ fn run_transform_on_temp_directory() {
             .is_file(),
         "应写出 application-dev.yaml"
     );
+    let launch = fs::read_to_string(out.path().join("bin/run.bat")).unwrap();
+    assert!(launch.contains("../demo-admin/target") && launch.contains("demo-admin.jar"));
     assert!(!resp.report_path.is_empty(), "应生成报告路径");
 
     // 文件级改造 Diff：changes.patch 应随报告生成，且与 report.md 同一时间戳目录
@@ -294,4 +298,70 @@ fn run_transform_rejects_non_empty_output_dir_without_touching_it() {
     );
     let entries: Vec<_> = fs::read_dir(out.path()).unwrap().flatten().collect();
     assert_eq!(entries.len(), 1, "输出目录不应被写入新内容");
+}
+
+#[test]
+fn no_report_and_validation_failure_are_reflected_in_result() {
+    use ruoyi_forge_lib::core::pipeline::Outcome;
+    let _guard = TRANSFORM_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let src = build_mini_project();
+    let out = tempfile::tempdir().unwrap();
+    fs::write(src.path().join("ruoyi-admin/src/main/java/com/ruoyi/Bad.java"), [255,65,66]).unwrap();
+    let mut params = valid_params_with_output(out.path());
+    params.enable_report = false;
+    params.enable_patch = true;
+    let opts = TransformOptions {
+        source_type: "directory".into(), source_path: src.path().into(),
+        template_dir: Some("ruoyi-vue".into()), params,
+    };
+    let result = run_transform(&opts, &|_| {}).unwrap();
+    assert_eq!(result.failed_count, 0);
+    assert_eq!(result.status, Outcome::ValidationFailed);
+    assert!(!result.success);
+    assert!(result.report_path.is_empty() && result.diff_path.is_empty());
+    assert!(!out.path().join(".ry-forge-report").exists());
+}
+
+#[test]
+fn reject_nested_output_before_staging() {
+    let src = build_mini_project();
+    let nested = src.path().join("new/out");
+    let opts = TransformOptions {
+        source_type: "directory".into(), source_path: src.path().into(),
+        template_dir: None, params: valid_params_with_output(&nested),
+    };
+    assert!(run_transform(&opts, &|_| {}).unwrap_err().contains("互相包含"));
+    assert!(!nested.exists());
+}
+
+#[test]
+fn default_report_is_private_and_ai_targets_match_output() {
+    use ruoyi_forge_lib::core::ai_rules;
+    let _guard = TRANSFORM_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let src = build_mini_project();
+    let out = tempfile::tempdir().unwrap();
+    let mut p = valid_params_with_output(out.path());
+    p.enable_jwt = true;
+    p.jwt_secret = "TESTSECRET_review12345678901234567890".into();
+    p.ai_agents = true;
+    p.ai_docs = true;
+    p.ai_tools = ["codex","claude","kimi","zcode","copilot","cursor"].map(str::to_owned).to_vec();
+    let targets = ai_rules::targets(&p).unwrap();
+    assert_eq!(targets.iter().filter(|x| x.ends_with(".toml")).count(), 5);
+    let opts = TransformOptions {
+        source_type: "directory".into(), source_path: src.path().into(),
+        template_dir: Some("ruoyi-vue".into()), params: p,
+    };
+    let resp = run_transform(&opts, &|event| assert!(!event.message.contains("TESTSECRET"))).unwrap();
+    assert!(resp.success, "{:?}", resp.checks);
+    assert!(resp.diff_path.is_empty());
+    assert!(!fs::read_to_string(resp.report_path).unwrap().contains("TESTSECRET"));
+    assert!(fs::read_to_string(out.path().join(".gitignore")).unwrap().contains("/.ry-forge-report/"));
+    for name in targets {
+        let data = fs::read_to_string(out.path().join(&name)).unwrap();
+        assert!(!data.contains("TESTSECRET"));
+        if name.ends_with(".toml") { toml::from_str::<toml::Table>(&data).unwrap(); }
+    }
+    assert!(fs::read_to_string(out.path().join("docs/architecture.md")).unwrap().contains("com.acme.demo"));
+    assert_eq!(ai_rules::generate_ai_rules(out.path(), &opts.params, &|_| {}).unwrap(), 0);
 }
