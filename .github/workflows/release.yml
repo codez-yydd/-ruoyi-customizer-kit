@@ -6,7 +6,7 @@ on:
     tags: ['v*']
     # Branch pushes rehearse releases when the version or packaging changes.
     # GitHub does not evaluate path filters for tag pushes.
-    paths: [package.json, .github/workflows/release.yml, 'scripts/**', src-tauri/tauri.conf.json]
+    paths: [package.json, .github/workflows/release.yml, 'scripts/**', src-tauri/tauri.conf.json, src-tauri/Cargo.toml]
   workflow_dispatch:
 
 permissions:

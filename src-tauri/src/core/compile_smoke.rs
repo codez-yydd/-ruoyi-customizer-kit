@@ -166,6 +166,7 @@ pub fn run_mvn_compile(mvn: &Path, root: &Path, timeout: Duration) -> Result<Mvn
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
+    configure_build_process(&mut cmd);
     let start = Instant::now();
     let mut child = cmd
         .spawn()
@@ -341,11 +342,31 @@ pub(crate) fn format_duration(d: Duration) -> String {
     }
 }
 
-/// 超时终止：Windows 下 mvn.cmd 由 cmd.exe 代理启动，仅 kill 父进程会留下
-/// java（或测试里的 PowerShell）等子进程继续占用管道句柄，读线程因此收不到 EOF；
-/// 用 `taskkill /T /F` 连同进程树一起终止。其他平台直接 kill 子进程。
-///（npm.cmd / pnpm.cmd 同为由 cmd.exe 代理启动的形态，frontend_smoke 复用本函数）
+/// Unix 上为每次构建单独创建进程组，避免超时清理波及宿主和其他构建。
+pub(crate) fn configure_build_process(cmd: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+}
+
+/// 终止构建及其子进程，确保子进程继承的 stdout/stderr 管道也关闭。
 pub(crate) fn kill_process_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: process_group(0) 以子进程 PID 建组，在 wait 回收前调用。
+        // 仅向该正数进程组发信号，绝不使用表示当前组的 0。
+        if group > 1 && unsafe { libc::killpg(group, libc::SIGKILL) } == 0 {
+            return;
+        }
+    }
     #[cfg(windows)]
     {
         let mut cmd = Command::new("taskkill");

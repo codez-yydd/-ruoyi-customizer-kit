@@ -25,8 +25,8 @@
 // → Skipped；install 或 build 失败/超时 → Failed（附尾部日志）；全部成功 → Success。
 
 use crate::core::compile_smoke::{
-    find_program, format_duration, kill_process_tree, path_dirs, read_all_lossy, recv_with_grace,
-    tail, SmokeOutcome, SmokeStatus, OUTPUT_COLLECT_GRACE,
+    configure_build_process, find_program, format_duration, kill_process_tree, path_dirs,
+    read_all_lossy, recv_with_grace, tail, SmokeOutcome, SmokeStatus, OUTPUT_COLLECT_GRACE,
 };
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -357,15 +357,7 @@ pub fn run_pm_command(
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
-    {
-        // GUI（Windows 窗口进程）spawn 控制台子进程默认新开控制台窗口，必须显式抑制
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let _ = cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-    }
+    configure_build_process(&mut cmd);
     let pm_name = pm
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
