@@ -160,7 +160,20 @@ CLI 配置示例（合并到 `init-config` 生成的 JSON 中）
 
 两端推送不具备跨仓原子性。遇到中断可检查各自的分支与标签后重试。发布前运行 `npm ci`、`npm run build`、`npm run test:tools`、`cargo test --locked --manifest-path src-tauri/Cargo.toml -j 2`。
 
-向 GitHub main 推送涉及 package.json、Cargo.toml、Tauri 配置、scripts 或发布工作流的改动时，自动演练三平台构建。也可手动运行 Release 工作流。演练会上传构建产物并核对安装包、CLI 校验和及最终 DMG 内的应用签名和 arm64 架构。macOS 使用临时签名，未经 Apple 公证。演练通过后推送匹配版本的 v 标签，三平台重新构建并验证成功后才创建 GitHub Release。可在 `.github/releases/v版本号.md` 附加发行说明。Gitee 同步分支和标签，不自动创建 Gitee 发行页。
+向 GitHub main 推送涉及 package.json、Cargo.toml、Tauri 配置、scripts 或发布工作流的改动时，自动演练三平台构建。也可手动运行 Release 工作流。演练会上传构建产物并核对安装包、CLI 校验和及最终 DMG 内的应用签名和 arm64 架构。macOS 使用临时签名，未经 Apple 公证。演练通过后推送匹配版本的 v 标签，三平台重新构建并验证成功后才创建 GitHub Release。可在 `.github/releases/v版本号.md` 附加发行说明。
+
+#### Gitee 发行版与补发
+
+Gitee 的版本标签与发行记录需要分别创建。维护者需在 GitHub 仓库 Actions Secrets 配置有该仓库发行权限的 `GITEE_TOKEN`。GitHub 正式发行后，工作流自动核对两端标签、同步说明与 12 个附件。缺少令牌或上传中断时，GitHub 发行版保留，Gitee 步骤单独报错。
+
+从 GitHub Actions 的 **Gitee Release** 选择 main 分支并输入已有标签即可补发。也可在本地运行以下命令，写入前需在环境中配置 `GITEE_TOKEN`。不要将令牌写入代码或命令行参数。
+
+```bash
+node scripts/publish-gitee.mjs v1.1.1          # 只读演练
+node scripts/publish-gitee.mjs v1.1.1 --apply  # 创建或复用发行记录，只补传缺失的附件
+```
+
+补发不会移动标签或重新编译。上传前逐个核对 GitHub 附件大小和 SHA-256，最后回读 Gitee 发行记录与附件清单。
 
 ## 环境要求
 

@@ -114,3 +114,11 @@ jobs:
           fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "RuoYi Forge $TAG" --generate-notes "${notes[@]}" "${packages[@]}"
+
+  gitee:
+    needs: publish
+    uses: ./.github/workflows/gitee.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}

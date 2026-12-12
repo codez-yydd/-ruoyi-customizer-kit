@@ -1,0 +1,40 @@
+name: Gitee Release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已在 GitHub 正式发布的标签，例如 v1.1.1
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      GITEE_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitee-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 复用双仓标签并同步 GitHub 正式发行附件
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-gitee.mjs "$RELEASE_TAG" --apply
